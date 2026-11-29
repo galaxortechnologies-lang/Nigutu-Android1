@@ -29,14 +29,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
+import android.content.ComponentName
 
 private val Ink = Color(0xFF101014)
 private val SurfaceDark = Color(0xFF1C1C24)
 private val Accent = Color(0xFFB8F36B)
 
 class MainActivity : ComponentActivity() {
-    private lateinit var player: ExoPlayer
+    private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private val repository by lazy { MusicRepository(this) }
     private var tracks by mutableStateOf<List<MusicTrack>>(emptyList())
     private var permissionGranted by mutableStateOf(false)
@@ -51,7 +55,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        player = ExoPlayer.Builder(this).build()
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val future = MediaController.Builder(this, token).buildAsync()
+        controllerFuture = future
+        future.addListener({ controller = runCatching { future.get() }.getOrNull() }, ContextCompat.getMainExecutor(this))
         val permission = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
             else Manifest.permission.READ_EXTERNAL_STORAGE
         permissionGranted = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
@@ -79,19 +86,21 @@ class MainActivity : ComponentActivity() {
 
     private fun playTrack(track: MusicTrack) {
         currentTrack = track
-        player.setMediaItem(MediaItem.fromUri(track.contentUri))
-        player.prepare()
-        player.play()
+        val activeController = controller ?: return
+        activeController.setMediaItem(MediaItem.fromUri(track.contentUri))
+        activeController.prepare()
+        activeController.play()
         isPlaying = true
     }
 
     private fun togglePlayback() {
-        if (player.isPlaying) player.pause() else player.play()
-        isPlaying = player.isPlaying
+        val activeController = controller ?: return
+        if (activeController.isPlaying) activeController.pause() else activeController.play()
+        isPlaying = activeController.isPlaying
     }
 
     override fun onDestroy() {
-        player.release()
+        controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onDestroy()
     }
 }
